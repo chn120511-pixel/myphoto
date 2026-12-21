@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<title>Композиция камерасы</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#141414;--surface:#232323;--text:#f2efe8;--muted:#a8a39a;--gold:#f0c24b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font-family:Georgia,"Times New Roman",serif;display:flex;flex-direction:column}
+#tip{padding:10px 16px;min-height:64px;font-size:15px;line-height:1.4;color:var(--muted)}
+#tip b{color:var(--text);font-weight:600}
+#wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 8px}
+#stage{position:relative;background:#000;border-radius:6px;overflow:hidden}
+#stage video,#stage img,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#v.front{transform:scaleX(-1)}
+#g{pointer-events:none}
+#msg{position:absolute;inset:auto 12px 12px;font:14px/1.4 system-ui,sans-serif;background:rgba(0,0,0,.7);padding:8px 10px;border-radius:6px}
+.row{display:flex;gap:8px;overflow-x:auto;padding:6px 12px;scrollbar-width:none}
+.row button{flex:none;border:1px solid #444;background:var(--surface);color:var(--text);font:15px Georgia,serif;padding:8px 14px;border-radius:20px}
+.row button.on{border-color:var(--gold);color:var(--gold)}
+#opt{display:flex;justify-content:center;gap:8px;align-items:center;font:14px system-ui,sans-serif;color:var(--muted);padding:2px 0 4px}
+#rot{font:14px system-ui,sans-serif;background:var(--surface);color:var(--gold);border:1px solid #444;border-radius:16px;padding:5px 10px}
+#bar{display:flex;align-items:center;justify-content:space-between;padding:4px 20px 12px}
+.side{width:56px;height:48px;display:flex;align-items:center;justify-content:center;background:var(--surface);border-radius:10px;border:2px solid transparent;color:var(--text);font-size:22px;cursor:pointer}
+.side.on{border-color:var(--gold);background:#3a3220}
+#shot{width:72px;height:72px;border-radius:50%;border:4px solid var(--text);background:var(--gold);cursor:pointer}
+#pv{position:fixed;inset:0;background:rgba(0,0,0,.94);display:none;flex-direction:column;align-items:center;gap:12px;padding:16px;padding-top:calc(16px + env(safe-area-inset-top,0px))}
+#pv.open{display:flex}
+#pv img{max-width:100%;min-height:0;flex:1;object-fit:contain;border-radius:6px}
+#pv p{margin:0;font:14px/1.4 system-ui,sans-serif;color:var(--muted);text-align:center}
+#pv div{display:flex;gap:10px}
+#pv button{font:16px system-ui,sans-serif;padding:11px 18px;border-radius:10px;border:0;background:var(--surface);color:var(--text)}
+</style>
+</head>
+<body>
+<div id="tip"></div>
+<div id="wrap"><div id="stage">
+<video id="v" playsinline muted autoplay></video>
+<img id="im" alt="" hidden>
+<canvas id="g"></canvas>
+<div id="msg" hidden></div>
+</div></div>
+<div class="row" id="chips"></div>
+<div class="row" id="ratios"></div>
+<div id="opt"><input type="checkbox" id="wg"><label for="wg">Суретті тормен бірге сақтау</label><button id="rot" hidden>⟳ Бұру</button></div>
+<div id="bar">
+<label class="side" title="Фото жүктеу">🖼<input type="file" id="file" accept="image/*" hidden></label>
+<button class="side" id="tor" aria-label="Шам">🔦</button>
+<button id="shot" aria-label="Суретке түсіру"></button>
+<button class="side" id="flip" aria-label="Камераны ауыстыру">⟲</button>
+</div>
+<div id="pv"><img id="pi" alt="Сурет"><p>Суретті сақтау үшін оны басып тұрыңыз.</p><div><button id="share" hidden>Бөлісу</button><button id="close">Жабу</button></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const video=$('#v'),img=$('#im'),cv=$('#g'),stage=$('#stage'),wrap=$('#wrap');
+let on=new Set(['thirds']),last='thirds',orient=0,facing='environment',stream=null,useImg=false,ratio=0,torchOn=false;
+const MODES=[
+['thirds','Үштен бір','Басты нысанды төрт қиылыстың біріне, ал көкжиекті жоғарғы немесе төменгі сызыққа қойыңыз.'],
+['phi','Алтын қима','Сызықтар ені мен биіктігінің 38% және 62%-ында тұр, яғни үштен бірден ортаға сәл жақынырақ. Қиылыстар — нысан үшін ең үйлесімді орындар.'],
+['spiral','Алтын спираль','Басты нысанды спиральдің ортасына қойыңыз, қалғаны оның айналасында оралсын. «Бұру» түймесі бағытты өзгертеді.'],
+['tri','Алтын үшбұрыштар','Диагональ мен екі перпендикуляр кадрды үшбұрыштарға бөледі. Маңызды элементтерді сызықтар бойымен немесе түйіндеріне қойыңыз.'],
+['diag','Диагональдар','Жолдарды, бұтақтарды, дене сызықтарын диагональ бойымен орналастырсаңыз, кадр қарқынды болады.'],
+['quad','4×4 тор','Сәулет пен түзу сызықтар үшін: тік және көлденең сызықтарды теңестіруге ыңғайлы.'],
+['center','Орталық','Симметрия, жүзі алдынан түсірілген портреттер мен шағылыстар үшін.'],
+['face','Портрет','Сопақша — бет үшін, сызық — көз үшін: көз шамамен биіктіктің үштен бірінде болады. Бастың үстінде сәл бос орын қалдырыңыз.'],
+['fmt','Форматтар','1:1, 4:5 және 16:9 жақтаулары: әлеуметтік желіге қиғаннан кейін не қалатыны көрінеді.']
+];
+const RATIOS=[['Толық',0],['1:1',1],['4:3',4/3],['3:4',3/4],['16:9',16/9],['9:16',9/16],['4:5',4/5]];
+function draw(c,w,h){
+c.clearRect(0,0,w,h);
+c.lineWidth=Math.max(1.5,w/400);c.strokeStyle='rgba(255,255,255,.85)';c.shadowColor='rgba(0,0,0,.6)';c.shadowBlur=2;
+const L=(a,b,d,e)=>{c.beginPath();c.moveTo(a,b);c.lineTo(d,e);c.stroke()};
+const dot=(x,y)=>{c.beginPath();c.arc(x,y,c.lineWidth*3,0,7);c.fillStyle='rgba(240,194,75,.95)';c.fill()};
+const grid=a=>{const xs=[w*a,w*(1-a)],ys=[h*a,h*(1-a)];xs.forEach(x=>L(x,0,x,h));ys.forEach(y=>L(0,y,w,y));xs.forEach(x=>ys.forEach(y=>dot(x,y)))};
+const X=x=>orient&1?w-x:x,Y=y=>orient&2?h-y:y;
+if(on.has('thirds'))grid(1/3);
+if(on.has('phi'))grid(0.382);
+if(on.has('quad'))[.25,.5,.75].forEach(a=>{L(w*a,0,w*a,h);L(0,h*a,w,h*a)});
+if(on.has('diag')){L(0,0,w,h);L(w,0,0,h)}
+if(on.has('center')){L(w/2,0,w/2,h);L(0,h/2,w,h/2);dot(w/2,h/2)}
+if(on.has('tri')){const q=w*w+h*h,a=w*w/q,b=h*h/q;L(X(0),Y(0),X(w),Y(h));L(X(w),Y(0),X(a*w),Y(a*h));L(X(0),Y(h),X(b*w),Y(b*h))}
+if(on.has('face')){c.save();c.setLineDash([c.lineWidth*5,c.lineWidth*4]);c.beginPath();c.ellipse(w/2,h*.42,w*.2,h*.25,0,0,7);c.stroke();L(0,h*.38,w,h*.38);L(w/2,0,w/2,h);c.restore()}
+if(on.has('fmt')){c.save();const fs=Math.round(w/28);c.setLineDash([c.lineWidth*6,c.lineWidth*4]);c.font=fs+'px system-ui,sans-serif';c.fillStyle='rgba(255,255,255,.9)';
+[[1,1,'1:1'],[4,5,'4:5'],[16,9,'16:9']].forEach(([a,b,t])=>{const r=a/b;let rw=w,rh=w/r;if(rh>h){rh=h;rw=h*r}const x=(w-rw)/2,y=(h-rh)/2;c.strokeRect(x,y,rw,rh);c.fillText(t,x+6,y+fs+4)});c.restore()}
+if(on.has('spiral'))spiral(c,w,h);
+}
+function spiral(c,w,h){
+const P=Math.PI,F=1.618;
+c.save();
+if(orient&1){c.translate(w,0);c.scale(-1,1)}
+if(orient&2){c.translate(0,h);c.scale(1,-1)}
+if(orient&4){c.transform(0,1,1,0,0,0);c.scale(h/F,w)}else c.scale(w/F,h);
+let x=0,y=0,w2=F,h2=1;
+c.beginPath();
+for(let i=0;i<9;i++){
+const k=i%4;
+if(k===0){const s=h2;c.arc(x+s,y+s,s,P,1.5*P);x+=s;w2-=s}
+else if(k===1){const s=w2;c.arc(x,y+s,s,1.5*P,2*P);y+=s;h2-=s}
+else if(k===2){const s=h2;c.arc(x+w2-s,y,s,0,.5*P);w2-=s}
+else{const s=w2;c.arc(x+s,y+h2-s,s,.5*P,P);h2-=s}
+}
+c.restore();
+c.save();c.lineWidth*=1.6;c.strokeStyle='rgba(240,194,75,.95)';c.stroke();c.restore();
+}
+const srcSize=()=>useImg?[img.naturalWidth||3,img.naturalHeight||4]:[video.videoWidth||3,video.videoHeight||4];
+const ar=()=>{const [sw,sh]=srcSize();return ratio||sw/sh};
+function fit(){
+const a=ar(),aw=wrap.clientWidth-16,ah=wrap.clientHeight;
+let w=aw,h=aw/a;if(h>ah){h=ah;w=ah*a}
+stage.style.width=w+'px';stage.style.height=h+'px';
+const d=devicePixelRatio||1;cv.width=Math.round(w*d);cv.height=Math.round(h*d);
+draw(cv.getContext('2d'),cv.width,cv.height);
+}
+let mt;
+function msg(t,ms){clearTimeout(mt);const m=$('#msg');m.hidden=!t;m.textContent=t||'';if(t&&ms)mt=setTimeout(()=>msg(''),ms)}
+function stop(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}torchOn=false;$('#tor').classList.remove('on')}
+async function start(){
+stop();useImg=false;img.hidden=true;video.hidden=false;
+video.classList.toggle('front',facing==='user');
+try{
+stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080}},audio:false});
+video.srcObject=stream;await video.play();msg('');
+}catch(e){msg('Камера қолжетімсіз: рұқсат беріңіз немесе бетті кәдімгі браузерде ашыңыз. 🖼 түймесімен фото жүктеп, композицияны сол фотода тексеруге болады.')}
+fit();
+}
+async function torch(){
+const t=stream&&stream.getVideoTracks()[0];
+const cap=t&&t.getCapabilities?t.getCapabilities():{};
+if(!cap.torch){msg('Бұл камерада шам қолжетімсіз. Артқы камераны таңдаңыз (iPhone-да Safari шамды қолдамайды).',4000);return}
+try{
+await t.applyConstraints({advanced:[{torch:!torchOn}]});
+torchOn=!torchOn;$('#tor').classList.toggle('on',torchOn);
+}catch(e){msg('Шамды қосу мүмкін болмады.',3000)}
+}
+function tip(){
+const m=MODES.find(a=>a[0]===last);
+$('#tip').innerHTML=on.size&&m?'<b>'+m[1]+'.</b> '+m[2]:'<b>Торсыз.</b> Таза кадр.';
+$('#rot').hidden=!(on.has('spiral')||on.has('tri'));
+}
+function chips(){
+const box=$('#chips');box.innerHTML='';
+MODES.forEach(m=>{const b=document.createElement('button');b.textContent=m[1];b.className=on.has(m[0])?'on':'';
+b.onclick=()=>{if(on.has(m[0])){on.delete(m[0]);last=[...on].pop()}else{on.add(m[0]);last=m[0]}chips();tip();fit()};box.appendChild(b)});
+const n=document.createElement('button');n.textContent='Торсыз';n.onclick=()=>{on.clear();chips();tip();fit()};box.appendChild(n);
+}
+function rchips(){
+const box=$('#ratios');box.innerHTML='';
+RATIOS.forEach(r=>{const b=document.createElement('button');b.textContent=r[0];b.className=ratio===r[1]?'on':'';
+b.onclick=()=>{ratio=r[1];rchips();fit()};box.appendChild(b)});
+}
+$('#rot').onclick=()=>{orient=(orient+1)%8;fit()};
+function shot(){
+const el=useImg?img:video,[sw,sh]=srcSize(),a=ar();
+let cw=sw,ch=sw/a;if(ch>sh){ch=sh;cw=sh*a}
+cw=Math.round(cw);ch=Math.round(ch);
+const sx=(sw-cw)/2,sy=(sh-ch)/2;
+const k=document.createElement('canvas');k.width=cw;k.height=ch;const c=k.getContext('2d');
+if(!useImg&&facing==='user'){c.translate(cw,0);c.scale(-1,1)}
+c.drawImage(el,sx,sy,cw,ch,0,0,cw,ch);c.setTransform(1,0,0,1,0,0);
+if($('#wg').checked)draw(c,cw,ch);
+$('#pi').src=k.toDataURL('image/jpeg',.92);$('#pv').classList.add('open');
+}
+$('#shot').onclick=shot;
+$('#tor').onclick=torch;
+$('#close').onclick=()=>$('#pv').classList.remove('open');
+$('#flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+$('#file').onchange=e=>{
+const f=e.target.files[0];if(!f)return;
+useImg=true;video.hidden=true;img.hidden=false;msg('');
+img.onload=fit;img.src=URL.createObjectURL(f);
+};
+if(navigator.canShare){$('#share').hidden=false;$('#share').onclick=async()=>{
+try{const b=await (await fetch($('#pi').src)).blob();const f=new File([b],'photo.jpg',{type:'image/jpeg'});
+if(navigator.canShare({files:[f]}))await navigator.share({files:[f]})}catch(e){}}}
+video.onloadedmetadata=fit;
+addEventListener('resize',fit);
+chips();rchips();tip();start();
+</script>
+</body>
+</html>
